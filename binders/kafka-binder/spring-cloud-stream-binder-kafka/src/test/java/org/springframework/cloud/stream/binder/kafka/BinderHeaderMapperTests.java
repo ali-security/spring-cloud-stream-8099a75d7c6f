@@ -22,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.apache.kafka.common.header.Headers;
 import org.apache.kafka.common.header.internals.RecordHeader;
@@ -130,6 +131,99 @@ class BinderHeaderMapperTests {
 		Map<String, Object> headers = new HashMap<>();
 		mapper.toHeaders(source, headers);
 		assertThat(headers.get("addr")).isInstanceOf(InetAddress.class);
+	}
+
+	@Test
+	void subPackagesOfDefaultTrustedPackagesAreNotTrusted() {
+		BinderHeaderMapper mapper = new BinderHeaderMapper();
+		assertThat(mapper.trusted("java.util.concurrent.ConcurrentHashMap")).isFalse();
+		assertThat(mapper.trusted("java.util.concurrent.atomic.AtomicInteger")).isFalse();
+		assertThat(mapper.trusted("java.lang.reflect.Method")).isFalse();
+		assertThat(mapper.trusted("java.lang.invoke.MethodHandle")).isFalse();
+		assertThat(mapper.trusted("org.springframework.util.xml.StaxUtils")).isFalse();
+		assertThat(mapper.trusted("java.util.UUID")).isTrue();
+		assertThat(mapper.trusted("java.lang.String")).isTrue();
+		assertThat(mapper.trusted("org.springframework.util.MimeType")).isTrue();
+	}
+
+	@Test
+	void subPackagesOfAddedTrustedPackagesAreNotTrusted() {
+		BinderHeaderMapper mapper = new BinderHeaderMapper();
+		mapper.addTrustedPackages("com.example");
+		assertThat(mapper.trusted("com.example.Foo")).isTrue();
+		assertThat(mapper.trusted("com.example.sub.Foo")).isFalse();
+		assertThat(mapper.trusted("com.examplefoo.Foo")).isFalse();
+		assertThat(mapper.trusted("com.Foo")).isFalse();
+		assertThat(mapper.trusted("Foo")).isFalse();
+	}
+
+	@Test
+	void allPackagesTrustedWithWildcard() {
+		BinderHeaderMapper mapper = new BinderHeaderMapper();
+		mapper.addTrustedPackages("*");
+		assertThat(mapper.getTrustedPackages()).isEmpty();
+		assertThat(mapper.trusted("com.example.sub.Foo")).isTrue();
+		assertThat(mapper.trusted("java.util.concurrent.atomic.AtomicInteger")).isTrue();
+	}
+
+	@Test
+	void inboundSubPackageHeaderIsNotDeserialized() {
+		BinderHeaderMapper mapper = new BinderHeaderMapper();
+		Headers source = new RecordHeaders();
+		source.add(new RecordHeader("counter", "5".getBytes(StandardCharsets.UTF_8)));
+		source.add(new RecordHeader(BinderHeaderMapper.JSON_TYPES,
+				"{\"counter\":\"java.util.concurrent.atomic.AtomicInteger\"}".getBytes(StandardCharsets.UTF_8)));
+		Map<String, Object> headers = new HashMap<>();
+		mapper.toHeaders(source, headers);
+		assertThat(headers.get("counter")).isInstanceOf(BinderHeaderMapper.NonTrustedHeaderType.class);
+		BinderHeaderMapper.NonTrustedHeaderType nonTrusted =
+				(BinderHeaderMapper.NonTrustedHeaderType) headers.get("counter");
+		assertThat(nonTrusted.getUntrustedType()).isEqualTo("java.util.concurrent.atomic.AtomicInteger");
+		assertThat(new String(nonTrusted.getHeaderValue(), StandardCharsets.UTF_8)).isEqualTo("5");
+	}
+
+	@Test
+	void propagatedNonTrustedSubPackageHeaderIsNotDeserialized() throws Exception {
+		BinderHeaderMapper mapper = new BinderHeaderMapper();
+		BinderHeaderMapper.NonTrustedHeaderType upstream = new BinderHeaderMapper.NonTrustedHeaderType(
+				"5".getBytes(StandardCharsets.UTF_8), "java.util.concurrent.atomic.AtomicInteger");
+		Headers source = new RecordHeaders();
+		source.add(new RecordHeader("counter", mapper.getObjectMapper().writeValueAsBytes(upstream)));
+		source.add(new RecordHeader(BinderHeaderMapper.JSON_TYPES,
+				("{\"counter\":\"" + BinderHeaderMapper.NonTrustedHeaderType.class.getName() + "\"}")
+						.getBytes(StandardCharsets.UTF_8)));
+		Map<String, Object> headers = new HashMap<>();
+		mapper.toHeaders(source, headers);
+		assertThat(headers.get("counter")).isInstanceOf(BinderHeaderMapper.NonTrustedHeaderType.class);
+		assertThat(((BinderHeaderMapper.NonTrustedHeaderType) headers.get("counter")).getUntrustedType())
+				.isEqualTo("java.util.concurrent.atomic.AtomicInteger");
+	}
+
+	@Test
+	void inboundSubPackageHeaderOfAddedTrustedPackageIsNotDeserialized() {
+		BinderHeaderMapper mapper = new BinderHeaderMapper();
+		mapper.addTrustedPackages("java.util.concurrent");
+		Headers source = new RecordHeaders();
+		source.add(new RecordHeader("counter", "5".getBytes(StandardCharsets.UTF_8)));
+		source.add(new RecordHeader(BinderHeaderMapper.JSON_TYPES,
+				"{\"counter\":\"java.util.concurrent.atomic.AtomicInteger\"}".getBytes(StandardCharsets.UTF_8)));
+		Map<String, Object> headers = new HashMap<>();
+		mapper.toHeaders(source, headers);
+		assertThat(headers.get("counter")).isInstanceOf(BinderHeaderMapper.NonTrustedHeaderType.class);
+	}
+
+	@Test
+	void exactTrustedPackageHeaderIsDeserialized() {
+		BinderHeaderMapper mapper = new BinderHeaderMapper();
+		mapper.addTrustedPackages("java.util.concurrent.atomic");
+		Headers source = new RecordHeaders();
+		source.add(new RecordHeader("counter", "5".getBytes(StandardCharsets.UTF_8)));
+		source.add(new RecordHeader(BinderHeaderMapper.JSON_TYPES,
+				"{\"counter\":\"java.util.concurrent.atomic.AtomicInteger\"}".getBytes(StandardCharsets.UTF_8)));
+		Map<String, Object> headers = new HashMap<>();
+		mapper.toHeaders(source, headers);
+		assertThat(headers.get("counter")).isInstanceOf(AtomicInteger.class);
+		assertThat(((AtomicInteger) headers.get("counter")).get()).isEqualTo(5);
 	}
 
 }
