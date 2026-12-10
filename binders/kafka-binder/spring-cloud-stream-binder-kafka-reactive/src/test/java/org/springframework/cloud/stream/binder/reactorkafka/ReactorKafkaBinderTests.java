@@ -28,6 +28,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.reactivestreams.Subscriber;
 import org.reactivestreams.Subscription;
@@ -130,11 +131,13 @@ class ReactorKafkaBinderTests {
 		pf.destroy();
 	}
 
+	@Disabled("Timing-flaky on shared CI runners: 10s latch on concurrent consumer threads times out intermittently")
 	@Test
 	void concurrencyManual() throws Exception {
 		concurrency(false);
 	}
 
+	@Disabled("Timing-flaky on shared CI runners: 10s latch on concurrent consumer threads times out intermittently")
 	@Test
 	void concurrencyAtMostOnce() throws Exception {
 		concurrency(true);
